@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BGS Infinity | Perfect Fit Terminal</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #050506; --card: #0f0f12; --border: #222226; --accent: #00e676;
+            --gold: #fbc02d; --insane: #ff00ff; --high: #00e676; --med: #00bcd4; --text-dim: #94949e;
+        }
+
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: #fff; margin: 0; overflow-x: hidden; }
+
+        .header {
+            position: sticky; top: 0; z-index: 10000;
+            background: rgba(5, 5, 6, 0.9); backdrop-filter: blur(20px);
+            border-bottom: 1px solid var(--border);
+            padding: 10px 20px; display: flex; align-items: center; gap: 15px;
+        }
+
+        .search-bar {
+            background: #000; border: 1px solid var(--border); color: #fff;
+            padding: 8px 14px; border-radius: 8px; flex-grow: 1; max-width: 300px;
+        }
+
+        /* Grid - Tightened for perfect sizing */
+        .market-grid {
+            display: grid; 
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 15px; padding: 20px; max-width: 1600px; margin: 0 auto;
+        }
+
+        /* Perfect Fit Card */
+        .pet-card {
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 12px; padding: 10px; position: relative;
+            display: flex; flex-direction: column;
+            transition: border-color 0.2s;
+        }
+
+        .stack-pill {
+            position: absolute; top: 8px; left: 8px; font-size: 9px; 
+            font-weight: 900; background: var(--accent); color: #000; 
+            padding: 2px 6px; border-radius: 4px; z-index: 10;
+        }
+
+        /* Image Box - Fitted to Asset */
+        .img-container { 
+            width: 100%; 
+            aspect-ratio: 1 / 1; 
+            background: #000; 
+            border-radius: 8px; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            margin-bottom: 10px;
+            overflow: hidden;
+        }
+        .pet-img { 
+            width: 85%; 
+            height: 85%; 
+            object-fit: contain; 
+            opacity: 0; 
+            transition: opacity 0.3s; 
+        }
+        .loaded { opacity: 1; }
+
+        .pet-info { padding: 0 4px; }
+        .pet-name { font-weight: 800; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .seller-name { font-size: 10px; color: #5cacee; font-weight: 600; margin-bottom: 8px; display: block; }
+
+        /* Pricing Area - Compacted */
+        .price-box { 
+            background: #16161a; border-radius: 8px; padding: 8px; 
+            border: 1px solid #1c1c21; margin-top: auto;
+        }
+        .main-p { font-family: 'JetBrains Mono', monospace; color: var(--gold); font-size: 16px; display: block; }
+        .sub-stats { 
+            display: flex; justify-content: space-between; 
+            margin-top: 6px; font-size: 10px; color: var(--text-dim); 
+            border-top: 1px solid #222; padding-top: 6px; 
+        }
+
+        .pagination-ctrl { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+        .p-btn {
+            background: #1a1a1f; border: 1px solid var(--border); color: #fff;
+            padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px;
+        }
+        .p-btn:disabled { opacity: 0.2; }
+    </style>
+</head>
+<body>
+
+<header class="header">
+    <div style="min-width: 120px;">
+        <div id="status" style="font-size: 8px; color: var(--accent); font-weight: 900;">STREAMING</div>
+        <div style="font-size: 14px; font-weight: 900;"><span id="totalCount">0</span> ITEMS</div>
+    </div>
+
+    <input type="text" id="search" class="search-bar" placeholder="Search..." oninput="viewPage=1; update()">
+    
+    <div class="pagination-ctrl">
+        <button class="p-btn" onclick="nav(-1)" id="prev">←</button>
+        <span id="pDisplay" style="font-size:11px; font-weight:800; color:var(--text-dim);">PAGE 1</span>
+        <button class="p-btn" onclick="nav(1)" id="next">→</button>
+    </div>
+</header>
+
+<main class="market-grid" id="grid"></main>
+
+<script>
+    const FB_ENDPOINT = "https://secrethatches-default-rtdb.firebaseio.com/pet_cache";
+    const IMG_SERVER = "https://bgsi.gg";
+    const API_FALLBACK = "https://api.bgsi.gg/api/items/";
+
+    let registry = new Map();
+    let cache = JSON.parse(localStorage.getItem('bgs_v3_cache') || '{}');
+    let viewPage = 1, perPage = 25, totalWS = 1, finishedWS = 0;
+
+    const getSlug = (n) => n.toLowerCase().replace(/shiny\s|mythic\s|xl\s/gi, '').trim().replace(/\s+/g, '-').replace(/[^\w-']/g, '');
+
+    async function syncPet(name) {
+        const id = getSlug(name);
+        if (cache[id] && (Date.now() - cache[id].ts < 1800000)) return cache[id].data;
+        try {
+            const fbRes = await fetch(`${FB_ENDPOINT}/${id}.json`).then(r => r.json());
+            if (fbRes && (Date.now() - fbRes.ts < 86400000)) {
+                cache[id] = { data: fbRes.data, ts: Date.now() };
+                update(); return fbRes.data;
+            }
+            const apiRes = await fetch(API_FALLBACK + encodeURIComponent(id)).then(r => r.json());
+            if (apiRes?.pet) {
+                fetch(`${FB_ENDPOINT}/${id}.json`, { method: 'PUT', body: JSON.stringify({ data: apiRes.pet, ts: Date.now() }) });
+                cache[id] = { data: apiRes.pet, ts: Date.now() };
+                localStorage.setItem('bgs_v3_cache', JSON.stringify(cache));
+                update(); 
+            }
+        } catch (e) { return null; }
+    }
+
+    function connectWS(pNum) {
+        const ws = new WebSocket(`wss://marketplace-ws.bgsiscan.workers.dev/ws/Bubble%20Gum%20Simulator%20Infinity?page=${pNum}&limit=50&sort=price_desc`);
+        ws.onmessage = (e) => {
+            const d = JSON.parse(e.data);
+            if (d.pagination) totalWS = d.pagination.totalPages;
+            d.stacks?.forEach(s => {
+                s.listings.forEach(l => {
+                    const key = `${s.name}-${l.price}`; 
+                    if (registry.has(key)) {
+                        const existing = registry.get(key);
+                        if (!existing.ids.has(l.listing_id)) {
+                            existing.count++; existing.ids.add(l.listing_id);
+                        }
+                    } else {
+                        registry.set(key, { ...l, petName: s.name, count: 1, ids: new Set([l.listing_id]) });
+                        syncPet(s.name);
+                    }
+                });
+            });
+            ws.close(); finishedWS++;
+            document.getElementById('totalCount').innerText = registry.size.toLocaleString();
+            update();
+        };
+    }
+
+    function update() {
+        const query = document.getElementById('search').value.toLowerCase();
+        const grid = document.getElementById('grid');
+        const filtered = Array.from(registry.values()).filter(l => l.petName.toLowerCase().includes(query) || l.seller_username.toLowerCase().includes(query));
+        
+        const totalPages = Math.ceil(filtered.length / perPage) || 1;
+        if (viewPage > totalPages) viewPage = totalPages;
+        document.getElementById('pDisplay').innerText = `PAGE ${viewPage} / ${totalPages}`;
+        document.getElementById('prev').disabled = viewPage === 1;
+        document.getElementById('next').disabled = viewPage === totalPages;
+
+        const slice = filtered.slice((viewPage - 1) * perPage, viewPage * perPage);
+
+        grid.innerHTML = slice.map(l => {
+            const p = cache[getSlug(l.petName)]?.data;
+            const v = p?.allVariants?.find(v => v.name === l.petName) || p;
+            const val = v?.value || 0;
+            const fair = 0.025 * (val / 1000);
+
+            return `
+                <div class="pet-card">
+                    ${l.count > 1 ? `<div class="stack-pill">×${l.count}</div>` : ''}
+                    <div class="img-container">
+                        <img class="pet-img" src="${v?.image ? IMG_SERVER + v.image : ''}" onload="this.classList.add('loaded')">
+                    </div>
+                    <div class="pet-info">
+                        <div class="pet-name">${l.petName}</div>
+                        <div class="seller-name">@${l.seller_username}</div>
+                    </div>
+                    <div class="price-box">
+                        <span class="main-p">${l.price.toLocaleString()}</span>
+                        <div class="sub-stats">
+                            <span>V: ${val.toLocaleString()}</span>
+                            <span style="color:var(--accent)">F: ${isNaN(fair) ? '0' : fair.toFixed(2)}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function nav(n) { viewPage += n; update(); window.scrollTo(0,0); }
+
+    connectWS(1);
+    setTimeout(() => { for(let i=2; i<=totalWS; i++) setTimeout(() => connectWS(i), i * 50); }, 1000);
+</script>
+</body>
+</html>
